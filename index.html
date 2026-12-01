@@ -198,13 +198,33 @@ const BOX_STEPS = [
 
 (async function checkAR() {
   const st = $('arStatus');
-  if (!window.isSecureContext) { st.textContent = 'Precisa de HTTPS para usar a câmera/AR.'; return; }
-  if (!navigator.xr) { st.textContent = 'AR não suportado neste navegador (iPhone: use o modo foto abaixo).'; return; }
-  try {
-    const ok = await navigator.xr.isSessionSupported('immersive-ar');
-    st.textContent = ok ? 'AR disponível neste aparelho.' : 'AR não disponível neste aparelho. Use o modo foto.';
-    $('arStart').disabled = !ok;
-  } catch (e) { st.textContent = 'Erro ao verificar AR: ' + e.message; }
+  const info = [];
+  const ua = navigator.userAgent;
+  const isIOS = /iPhone|iPad|iPod/.test(ua);
+  const isAndroid = /Android/.test(ua);
+  const chrome = /Chrome\//.test(ua) && !/EdgA|OPR|SamsungBrowser|Firefox|FB_IAB|FBAN|Instagram|WhatsApp/.test(ua);
+  info.push('HTTPS: ' + (window.isSecureContext ? 'sim' : 'NÃO'));
+  info.push('Sistema: ' + (isIOS ? 'iOS' : isAndroid ? 'Android' : 'outro'));
+  info.push('Chrome puro: ' + (chrome ? 'sim' : 'NÃO'));
+  info.push('WebXR no navegador: ' + (navigator.xr ? 'sim' : 'NÃO'));
+  let msg;
+  if (!window.isSecureContext) msg = 'Precisa de HTTPS para usar a câmera/AR.';
+  else if (isIOS) msg = 'iPhone/iPad não suporta AR na web. Use o modo foto abaixo.';
+  else if (!navigator.xr) msg = 'Este navegador não tem WebXR. Abra o link direto no Chrome do Android (não dentro de WhatsApp, Instagram etc.).';
+  else {
+    try {
+      const ok = await navigator.xr.isSessionSupported('immersive-ar');
+      info.push('AR (immersive-ar): ' + (ok ? 'sim' : 'NÃO'));
+      msg = ok ? 'AR disponível neste aparelho.'
+               : 'O navegador tem WebXR, mas o AR não está disponível. Instale ou atualize "Serviços do Google Play para RA" na Play Store e reabra o Chrome.';
+      $('arStart').disabled = !ok;
+    } catch (e) { msg = 'Erro ao verificar AR: ' + e.message; info.push('Erro: ' + e.message); }
+  }
+  st.textContent = msg;
+  const d = document.createElement('div');
+  d.style.cssText = 'font-size:.8rem;color:var(--mut);margin-top:6px;line-height:1.5';
+  d.textContent = info.join(' · ');
+  st.after(d);
 })();
 
 function arMessage() {
