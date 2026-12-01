@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Medidor 3D</title>
+<style>
+  :root { --bg:#0f1720; --card:#1a2633; --fg:#eaf0f6; --mut:#8fa3b8; --acc:#2dd4bf; --warn:#fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.sub { color: var(--mut); margin: 0 0 16px; }
+  .card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  button, .btn { background: var(--acc); color:#04201c; border:0; border-radius: 10px; padding: 12px 16px;
+    font-size: 1rem; font-weight: 600; cursor: pointer; display:inline-block; }
+  button.sec, .btn.sec { background:#2b3b4d; color: var(--fg); }
+  button:disabled { opacity:.4; }
+  input, select { font-size:1rem; padding:10px; border-radius:8px; border:1px solid #33475c; background:#0f1720; color:var(--fg); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin: 8px 0; }
+  canvas { width:100%; border-radius:10px; touch-action:none; background:#000; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { padding:6px 4px; border-bottom:1px solid #2b3b4d; text-align:left; }
+  .big { font-size:1.6rem; font-weight:700; color: var(--acc); }
+  .warn { color: var(--warn); font-size:.9rem; }
+  #hint { color: var(--mut); font-size:.9rem; }
+
+  /* Overlay AR */
+  #arOverlay { display:none; position:fixed; inset:0; pointer-events:none; }
+  #arOverlay > * { pointer-events:auto; }
+  #arTop { position:absolute; top:env(safe-area-inset-top,0); left:0; right:0; padding:12px; background:rgba(0,0,0,.55); }
+  #arMsg { font-size:1.05rem; }
+  #arRes { font-size:.95rem; color:#cfe; margin-top:4px; }
+  #arBottom { position:absolute; bottom:0; left:0; right:0; padding:12px; display:flex; gap:8px; justify-content:center; background:rgba(0,0,0,.4); }
+</style>
+</head>
+<body>
+<main>
+  <h1>📏 Medidor 3D</h1>
+  <p class="sub">Meça comprimento, largura, altura e volume com a câmera do celular.</p>
+
+  <div class="card">
+    <h3 style="margin-top:0">Modo AR (Android / Chrome)</h3>
+    <p id="arStatus" class="sub">Verificando suporte…</p>
+    <div class="row">
+      <select id="arMode">
+        <option value="box">Caixa: comprimento × largura × altura → volume</option>
+        <option value="dist">Distância livre (ponto a ponto)</option>
+      </select>
+      <button id="arStart" disabled>Iniciar AR</button>
+    </div>
+    <p class="warn">Aponte para uma superfície com textura e mova o celular devagar até aparecer o círculo-guia.</p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Modo foto (qualquer celular)</h3>
+    <p class="sub">Fotografe o material ao lado de um objeto de tamanho conhecido (ex.: cartão de crédito = 85,6 mm), com a câmera paralela à superfície.</p>
+    <div class="row">
+      <label class="btn">📷 Tirar/escolher foto
+        <input id="file" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <button id="resetPts" class="sec">Reiniciar pontos</button>
+    </div>
+    <div class="row">
+      <label>Referência (mm): <input id="refMm" type="number" value="85.6" step="0.1" style="width:90px"></label>
+      <label>Nome: <input id="label" type="text" placeholder="ex.: comprimento" style="width:150px"></label>
+    </div>
+    <p id="hint">Carregue uma foto.</p>
+    <canvas id="cv" width="10" height="10"></canvas>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Medições</h3>
+    <table id="tbl"><thead><tr><th>Nome</th><th>Valor</th><th></th></tr></thead><tbody></tbody></table>
+    <p style="margin-bottom:4px">Volume (usa as 3 últimas medidas):</p>
+    <div id="vol" class="big">—</div>
+    <div class="row">
+      <button id="calcVol">Calcular volume</button>
+      <button id="clearAll" class="sec">Limpar tudo</button>
+      <button id="exportCsv" class="sec">Exportar CSV</button>
+    </div>
+  </div>
+</main>
+
+<div id="arOverlay">
+  <div id="arTop"><div id="arMsg"></div><div id="arRes"></div></div>
+  <div id="arBottom">
+    <button id="arUndo" class="sec">Desfazer</button>
+    <button id="arReset" class="sec">Recomeçar</button>
+    <button id="arExit">Sair</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+// ====================== Estado compartilhado (medidas em milímetros) ======================
+const measures = []; // {name, mm}
+const $ = id => document.getElementById(id);
+const fmt = mm => mm >= 1000 ? (mm/1000).toFixed(3) + ' m' : (mm/10).toFixed(1) + ' cm';
+
+function renderMeasures() {
+  const tb = $('tbl').tBodies[0]; tb.innerHTML = '';
+  measures.forEach((m, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td></td><td>${fmt(m.mm)}</td><td><button class="sec" style="padding:4px 10px">✕</button></td>`;
+    tr.cells[0].textContent = m.name;
+    tr.querySelector('button').onclick = () => { measures.splice(i, 1); renderMeasures(); };
+    tb.appendChild(tr);
+  });
+}
+function addMeasure(name, mm) {
+  measures.push({ name: name || ('medida ' + (measures.length + 1)), mm });
+  renderMeasures();
+}
+function volumeText(l, w, h) {
+  const v = l * w * h; // mm³
+  const litros = v / 1e6;
+  const m3 = v / 1e9;
+  return `${litros.toFixed(2)} L  (${m3.toFixed(4)} m³)`;
+}
+$('calcVol').onclick = () => {
+  if (measures.length < 3) { $('vol').textContent = 'Precisa de 3 medidas'; return; }
+  const [a, b, c] = measures.slice(-3).map(m => m.mm);
+  $('vol').textContent = volumeText(a, b, c);
+};
+$('clearAll').onclick = () => { measures.length = 0; renderMeasures(); $('vol').textContent = '—'; };
+$('exportCsv').onclick = () => {
+  const csv = 'nome,mm\n' + measures.map(m => `"${m.name}",${m.mm.toFixed(1)}`).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'medidas.csv'; a.click();
+};
+
+// ====================== Modo foto ======================
+const cv = $('cv'), ctx = cv.getContext('2d');
+let img = null, calPts = [], mPts = [], pxPerMm = null;
+
+function redraw() {
+  if (!img) return;
+  ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  const r = Math.max(6, cv.width / 90);
+  const dot = (p, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill(); };
+  const line = (a, b, col) => { ctx.strokeStyle = col; ctx.lineWidth = r / 2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
+  if (calPts.length === 2) line(calPts[0], calPts[1], '#fbbf24');
+  calPts.forEach(p => dot(p, '#fbbf24'));
+  if (mPts.length === 2) line(mPts[0], mPts[1], '#2dd4bf');
+  mPts.forEach(p => dot(p, '#2dd4bf'));
+}
+function updateHint() {
+  if (!img) $('hint').textContent = 'Carregue uma foto.';
+  else if (calPts.length < 2) $('hint').textContent = `1) Toque nas 2 pontas do objeto de referência (${$('refMm').value} mm). (${calPts.length}/2)`;
+  else if (mPts.length < 2) $('hint').textContent = `2) Calibrado. Toque nas 2 pontas do que quer medir. (${mPts.length}/2)`;
+}
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, 1600 / Math.max(im.width, im.height));
+    cv.width = Math.round(im.width * s); cv.height = Math.round(im.height * s);
+    img = im; calPts = []; mPts = []; pxPerMm = null; redraw(); updateHint();
+  };
+  im.src = URL.createObjectURL(f);
+};
+$('resetPts').onclick = () => { calPts = []; mPts = []; pxPerMm = null; redraw(); updateHint(); };
+cv.addEventListener('pointerdown', e => {
+  if (!img) return;
+  const rc = cv.getBoundingClientRect();
+  const p = { x: (e.clientX - rc.left) * cv.width / rc.width, y: (e.clientY - rc.top) * cv.height / rc.height };
+  if (calPts.length < 2) {
+    calPts.push(p);
+    if (calPts.length === 2) {
+      const ref = parseFloat($('refMm').value);
+      const d = Math.hypot(calPts[0].x - calPts[1].x, calPts[0].y - calPts[1].y);
+      if (!(ref > 0) || d < 5) { calPts = []; } else pxPerMm = d / ref;
+    }
+  } else {
+    if (mPts.length === 2) mPts = [];
+    mPts.push(p);
+    if (mPts.length === 2) {
+      const mm = Math.hypot(mPts[0].x - mPts[1].x, mPts[0].y - mPts[1].y) / pxPerMm;
+      addMeasure($('label').value.trim(), mm);
+      $('label').value = '';
+    }
+  }
+  redraw(); updateHint();
+});
+
+// ====================== Modo AR (WebXR) ======================
+let xrSession = null, renderer, scene, camera, reticle, hitSrc = null, refSpace = null;
+let arPts = [], arObjs = [], lastHit = null;
+const BOX_STEPS = [
+  'Toque no CANTO da base do objeto',
+  'Toque no fim do COMPRIMENTO (ao longo da base)',
+  'Toque no fim da LARGURA (outro lado da base)',
+  'Toque no ponto mais ALTO do objeto'
+];
+
+(async function checkAR() {
+  const st = $('arStatus');
+  if (!window.isSecureContext) { st.textContent = 'Precisa de HTTPS para usar a câmera/AR.'; return; }
+  if (!navigator.xr) { st.textContent = 'AR não suportado neste navegador (iPhone: use o modo foto abaixo).'; return; }
+  try {
+    const ok = await navigator.xr.isSessionSupported('immersive-ar');
+    st.textContent = ok ? 'AR disponível neste aparelho.' : 'AR não disponível neste aparelho. Use o modo foto.';
+    $('arStart').disabled = !ok;
+  } catch (e) { st.textContent = 'Erro ao verificar AR: ' + e.message; }
+})();
+
+function arMessage() {
+  const mode = $('arMode').value;
+  if (mode === 'box') {
+    $('arMsg').textContent = arPts.length < 4 ? `${arPts.length + 1}/4 — ${BOX_STEPS[arPts.length]}` : 'Pronto!';
+  } else {
+    $('arMsg').textContent = arPts.length % 2 === 0 ? 'Toque no PRIMEIRO ponto' : 'Toque no SEGUNDO ponto';
+  }
+}
+function addMarker(pos) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.008, 16, 16), new THREE.MeshBasicMaterial({ color: 0x2dd4bf }));
+  m.position.copy(pos); scene.add(m); arObjs.push(m);
+}
+function addSegment(a, b) {
+  const g = new THREE.BufferGeometry().setFromPoints([a, b]);
+  const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xfbbf24 }));
+  scene.add(l); arObjs.push(l);
+}
+function clearAR() { arObjs.forEach(o => scene.remove(o)); arObjs = []; arPts = []; $('arRes').textContent = ''; arMessage(); }
+
+function onSelect() {
+  if (!lastHit) return;
+  const p = lastHit.clone();
+  const mode = $('arMode').value;
+  arPts.push(p); addMarker(p);
+  if (mode === 'box') {
+    const n = arPts.length;
+    if (n === 2) addSegment(arPts[0], arPts[1]);
+    if (n === 3) addSegment(arPts[0], arPts[2]);
+    if (n === 4) {
+      const top = arPts[3].clone(); top.x = arPts[0].x; top.z = arPts[0].z;
+      addSegment(arPts[0], top);
+      const L = arPts[0].distanceTo(arPts[1]) * 1000;
+      const W = arPts[0].distanceTo(arPts[2]) * 1000;
+      const H = Math.abs(arPts[3].y - arPts[0].y) * 1000;
+      addMeasure('comprimento', L); addMeasure('largura', W); addMeasure('altura', H);
+      $('arRes').textContent = `C ${fmt(L)} · L ${fmt(W)} · A ${fmt(H)} → ${volumeText(L, W, H)}`;
+      $('vol').textContent = volumeText(L, W, H);
+    } else if (n < 4) {
+      const L = n >= 2 ? arPts[0].distanceTo(arPts[1]) * 1000 : null;
+      $('arRes').textContent = L ? `Comprimento: ${fmt(L)}` : '';
+    }
+  } else {
+    if (arPts.length % 2 === 0) {
+      const a = arPts[arPts.length - 2], b = arPts[arPts.length - 1];
+      addSegment(a, b);
+      const d = a.distanceTo(b) * 1000;
+      addMeasure('distância', d);
+      $('arRes').textContent = `Distância: ${fmt(d)}`;
+    }
+  }
+  arMessage();
+}
+
+$('arStart').onclick = async () => {
+  try {
+    const overlay = $('arOverlay');
+    overlay.addEventListener('beforexrselect', e => e.preventDefault());
+    xrSession = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: overlay }
+    });
+  } catch (e) { $('arStatus').textContent = 'Não foi possível iniciar AR: ' + e.message; return; }
+
+  const canvas = document.createElement('canvas');
+  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.xr.enabled = true;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera();
+  reticle = new THREE.Mesh(
+    new THREE.RingGeometry(0.03, 0.04, 32).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+  await renderer.xr.setSession(xrSession);
+  refSpace = await xrSession.requestReferenceSpace('local');
+  const viewer = await xrSession.requestReferenceSpace('viewer');
+  hitSrc = await xrSession.requestHitTestSource({ space: viewer });
+  xrSession.addEventListener('select', onSelect);
+  xrSession.addEventListener('end', () => {
+    hitSrc = null; xrSession = null; $('arOverlay').style.display = 'none';
+    renderer.setAnimationLoop(null); renderer.dispose();
+  });
+
+  $('arOverlay').style.display = 'block';
+  clearAR();
+
+  renderer.setAnimationLoop((t, frame) => {
+    if (frame && hitSrc) {
+      const hits = frame.getHitTestResults(hitSrc);
+      if (hits.length) {
+        const pose = hits[0].getPose(refSpace);
+        reticle.visible = true;
+        reticle.matrix.fromArray(pose.transform.matrix);
+        lastHit = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+      } else { reticle.visible = false; lastHit = null; }
+    }
+    renderer.render(scene, camera);
+  });
+};
+$('arUndo').onclick = () => {
+  if (!arPts.length) return;
+  arPts.pop();
+  // remove marcador + possíveis segmentos recentes recriando a cena
+  const keep = arPts.slice(); clearAR(); keep.forEach(p => { arPts.push(p); addMarker(p); });
+  const mode = $('arMode').value;
+  if (mode === 'box') { if (arPts.length >= 2) addSegment(arPts[0], arPts[1]); if (arPts.length >= 3) addSegment(arPts[0], arPts[2]); }
+  else if (arPts.length % 2 === 0) for (let i = 0; i + 1 < arPts.length; i += 2) addSegment(arPts[i], arPts[i + 1]);
+  arMessage();
+};
+$('arReset').onclick = clearAR;
+$('arExit').onclick = () => xrSession && xrSession.end();
+
+renderMeasures(); updateHint();
+</script>
+</body>
+</html>
