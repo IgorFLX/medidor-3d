@@ -16,7 +16,7 @@
     font-size: 1rem; font-weight: 600; cursor: pointer; display:inline-block; }
   button.sec, .btn.sec { background:#2b3b4d; color: var(--fg); }
   button:disabled { opacity:.4; }
-  input, select { font-size:1rem; padding:10px; border-radius:8px; border:1px solid #33475c; background:#0f1720; color:var(--fg); }
+  input, select { max-width:100%; font-size:1rem; padding:10px; border-radius:8px; border:1px solid #33475c; background:#0f1720; color:var(--fg); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin: 8px 0; }
   canvas { width:100%; border-radius:10px; touch-action:none; background:#000; }
   table { width:100%; border-collapse:collapse; }
@@ -43,7 +43,7 @@
     <h3 style="margin-top:0">Modo AR (Android / Chrome)</h3>
     <p id="arStatus" class="sub">Verificando suporte…</p>
     <div class="row">
-      <select id="arMode">
+      <select id="arMode" style="width:100%">
         <option value="box">Caixa: comprimento × largura × altura → volume</option>
         <option value="dist">Distância livre (ponto a ponto)</option>
       </select>
